@@ -4,7 +4,6 @@
 #include "../backend/external_api.h"
 #include "../backend/event_manager.h"
 #include "../backend/config_manager.h"
-#include "../backend/linkage_engine.h"
 
 BackendBridge::BackendBridge(QObject* parent) : QObject(parent) {}
 
@@ -37,7 +36,7 @@ void BackendBridge::initialize() {
     });
 
     // 一体模式：注入 UI 锁控 fallback
-    LinkageEngine::instance().setFallback(
+    ExternalAPI::instance().setLinkageFallback(
         [this](const std::string& eventId, bool isActive) {
             emit linkageAction(QString::fromStdString(eventId), isActive);
         });
@@ -138,11 +137,11 @@ void BackendBridge::setEventActionEnabled(const QString& eventId,
 
 BackendBridge::EventActionGroups BackendBridge::getEventActionGroups(
         const QString& eventId, int originalLevel) const {
-    const LinkageEngine::EventActionGroups backendGroups =
-        LinkageEngine::instance().getEventActionGroups(
+    const ExternalAPI::EventActionGroups backendGroups =
+        ExternalAPI::instance().getEventActionGroups(
             eventId.toStdString(), static_cast<EventLevel>(originalLevel));
     EventActionGroups result;
-    for (std::vector<LinkageEngine::ActionInfo>::const_iterator it =
+    for (std::vector<ExternalAPI::ActionInfo>::const_iterator it =
              backendGroups.activeActions.begin();
          it != backendGroups.activeActions.end(); ++it) {
         result.activeActions.append(ActionEntry(
@@ -150,7 +149,7 @@ BackendBridge::EventActionGroups BackendBridge::getEventActionGroups(
             QString::fromStdString(it->displayName),
             it->enabled));
     }
-    for (std::vector<LinkageEngine::ActionInfo>::const_iterator it =
+    for (std::vector<ExternalAPI::ActionInfo>::const_iterator it =
              backendGroups.clearActions.begin();
          it != backendGroups.clearActions.end(); ++it) {
         result.clearActions.append(ActionEntry(

@@ -9,6 +9,23 @@
 
 ExternalAPI* ExternalAPI::instance_ = NULL;
 
+ExternalAPI::ActionInfo::ActionInfo()
+    : enabled(false) {}
+
+ExternalAPI::ActionInfo::ActionInfo(
+        const std::string& actionName,
+        const std::string& actionDisplayName,
+        bool actionEnabled)
+    : name(actionName),
+      displayName(actionDisplayName),
+      enabled(actionEnabled) {}
+
+ExternalAPI::ActionInfo::~ActionInfo() {}
+
+ExternalAPI::EventActionGroups::EventActionGroups() {}
+
+ExternalAPI::EventActionGroups::~EventActionGroups() {}
+
 ExternalAPI& ExternalAPI::instance() { return *instance_; }
 void ExternalAPI::setInstance(ExternalAPI* api) { instance_ = api; }
 
@@ -98,6 +115,10 @@ void ExternalAPI::setLevelDefault(EventLevel level,
     LinkageEngine::instance().setLevelDefault(level, activeActions, clearActions);
 }
 
+void ExternalAPI::setLinkageFallback(FallbackCallback callback) {
+    LinkageEngine::instance().setFallback(std::move(callback));
+}
+
 void ExternalAPI::setEventActionEnabled(const EventId& eventId,
                                         const std::string& actionName,
                                         bool isActive, bool enabled) {
@@ -137,4 +158,24 @@ std::vector<AlarmDef> ExternalAPI::getAlarmCatalog() const {
     }
 
     return defs;
+}
+
+ExternalAPI::EventActionGroups ExternalAPI::getEventActionGroups(
+        const EventId& eventId, EventLevel originalLevel) const {
+    const LinkageEngine::EventActionGroups engineGroups =
+        LinkageEngine::instance().getEventActionGroups(eventId, originalLevel);
+    EventActionGroups result;
+    for (std::vector<LinkageEngine::ActionInfo>::const_iterator it =
+             engineGroups.activeActions.begin();
+         it != engineGroups.activeActions.end(); ++it) {
+        result.activeActions.push_back(ActionInfo(
+            it->name, it->displayName, it->enabled));
+    }
+    for (std::vector<LinkageEngine::ActionInfo>::const_iterator it =
+             engineGroups.clearActions.begin();
+         it != engineGroups.clearActions.end(); ++it) {
+        result.clearActions.push_back(ActionInfo(
+            it->name, it->displayName, it->enabled));
+    }
+    return result;
 }

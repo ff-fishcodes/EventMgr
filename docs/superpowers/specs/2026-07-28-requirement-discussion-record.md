@@ -33,6 +33,10 @@
 - `BackendBridge` 通过 `ExternalAPI` 操作开关。
 - 前端暂存和批量应用流程不变。
 
+### 后续边界确认（2026-07-29）
+
+用户进一步确认 `BackendBridge` 位于前端，不应直接依赖 `LinkageEngine`。因此 fallback 注册与联动分组查询也统一经过 `ExternalAPI`；动作合并、稳定去重、显示名和阶段解析仍由 `LinkageEngine` 实现，`ExternalAPI` 仅提供门面 DTO 并转发调用。
+
 详细设计见 `2026-07-28-event-action-switch-config-design.md`。
 
 ## 联动动作指定线程执行

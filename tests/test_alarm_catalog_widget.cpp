@@ -638,6 +638,7 @@ private slots:
     void cleanup();
 
     void externalApiOwnsEventActionSwitches();
+    void externalApiOwnsLinkageQueriesAndFallback();
     void externalApiClearsEventByExactId();
     void showsSplitCatalogAndPhasedActions();
     void preservesEditsAcrossSelectionChanges();
@@ -690,6 +691,41 @@ void AlarmCatalogWidgetTest::externalApiOwnsEventActionSwitches() {
 
     api.setEventActionEnabled(eventId, "cooler_fan", true, true);
     QVERIFY(api.isEventActionEnabled(eventId, "cooler_fan", true));
+}
+
+void AlarmCatalogWidgetTest::externalApiOwnsLinkageQueriesAndFallback() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = kBoilerEvent.toStdString();
+
+    const ExternalAPI::EventActionGroups groups =
+        api.getEventActionGroups(eventId, EventLevel::Emergency);
+    QCOMPARE(static_cast<int>(groups.activeActions.size()), 3);
+    QCOMPARE(QString::fromStdString(groups.activeActions[0].name),
+             QString("cooler_stop"));
+    QCOMPARE(QString::fromStdString(groups.activeActions[1].displayName),
+             QString::fromUtf8("调风扇"));
+
+    int fallbackCount = 0;
+    std::string fallbackEventId;
+    bool fallbackWasActive = false;
+    api.setLinkageFallback(
+        [&fallbackCount, &fallbackEventId, &fallbackWasActive](
+                const std::string& calledEventId, bool isActive) {
+            ++fallbackCount;
+            fallbackEventId = calledEventId;
+            fallbackWasActive = isActive;
+        });
+
+    Event event = api.createAlarm("锅炉", 3, "temp_high",
+                                  EventLevel::Emergency, "锅炉-温度过高");
+    api.addEvent(event);
+
+    QCOMPARE(fallbackCount, 1);
+    QCOMPARE(QString::fromStdString(fallbackEventId), kBoilerEvent);
+    QVERIFY(fallbackWasActive);
+
+    api.setLinkageFallback(ExternalAPI::FallbackCallback());
+    api.clearEvent(event.id);
 }
 
 void AlarmCatalogWidgetTest::externalApiClearsEventByExactId() {

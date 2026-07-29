@@ -93,7 +93,7 @@ LinkageEngine 执行/查询
   -> 关闭则跳过执行；查询 DTO 的 enabled=false
 ```
 
-`BackendBridge` 不再直接访问 `LinkageEngine` 修改开关。联动分组查询仍由 `LinkageEngine` 完成，因为动作合并、排序、显示名和阶段定义属于联动引擎。
+`BackendBridge` 不再直接访问 `LinkageEngine`。联动分组查询的动作合并、排序、显示名和阶段定义仍由 `LinkageEngine` 完成，但 `BackendBridge` 通过 `ExternalAPI` 查询；fallback 注册也由 `ExternalAPI` 转发。
 
 ## 7. 并发与错误处理
 

@@ -20,6 +20,29 @@ class ConfigManager;
 // ============================================================
 class ExternalAPI {
 public:
+    using FallbackCallback =
+        std::function<void(const std::string& eventId, bool isActive)>;
+
+    struct ActionInfo {
+        std::string name;
+        std::string displayName;
+        bool enabled;
+
+        ActionInfo();
+        ActionInfo(const std::string& actionName,
+                   const std::string& actionDisplayName,
+                   bool actionEnabled);
+        ~ActionInfo();
+    };
+
+    struct EventActionGroups {
+        std::vector<ActionInfo> activeActions;
+        std::vector<ActionInfo> clearActions;
+
+        EventActionGroups();
+        ~EventActionGroups();
+    };
+
     // 单例
     static ExternalAPI& instance();
     static void setInstance(ExternalAPI* api);
@@ -63,6 +86,7 @@ public:
     void setLevelDefault(EventLevel level,
                          const std::vector<std::string>& activeActions,
                          const std::vector<std::string>& clearActions);
+    void setLinkageFallback(FallbackCallback callback);
     void setEventActionEnabled(const EventId& eventId,
                                const std::string& actionName,
                                bool isActive = true, bool enabled = true);
@@ -81,6 +105,10 @@ public:
 
     // 获取全量报警目录（含降级/屏蔽状态），供前端配置页面使用
     std::vector<AlarmDef> getAlarmCatalog() const;
+
+    // 按阶段查询某事件的有效联动配置
+    EventActionGroups getEventActionGroups(const EventId& eventId,
+                                           EventLevel originalLevel) const;
 
 private:
     EventManager& eventMgr_;
