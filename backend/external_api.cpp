@@ -5,7 +5,6 @@
 #include "stubs/log_writer.h"
 #include "system_events.h"
 #include <sstream>
-#include <cstdlib>
 #include <utility>
 
 ExternalAPI* ExternalAPI::instance_ = NULL;
@@ -117,18 +116,7 @@ void ExternalAPI::clearEvent(const std::string& deviceName, int frameID,
 }
 
 void ExternalAPI::clearEvent(const std::string& eventId) {
-    // 尝试按 "deviceName-frameID-alarmField" 格式解析（含两个 '-'）
-    size_t d1 = eventId.find('-');
-    size_t d2 = eventId.find('-', d1 + 1);
-    if (d1 != std::string::npos && d2 != std::string::npos) {
-        std::string devName = eventId.substr(0, d1);
-        int fid = std::atoi(eventId.substr(d1 + 1, d2 - d1 - 1).c_str());
-        std::string field = eventId.substr(d2 + 1);
-        eventMgr_.processClearEvent(devName, fid, field);
-    } else {
-        // 纯系统事件名，直接 ID 匹配
-        eventMgr_.processClearEvent(eventId);
-    }
+    eventMgr_.processClearEvent(eventId);
 }
 
 std::vector<Event> ExternalAPI::getActiveEvents() const {

@@ -638,6 +638,7 @@ private slots:
     void cleanup();
 
     void externalApiOwnsEventActionSwitches();
+    void externalApiClearsEventByExactId();
     void showsSplitCatalogAndPhasedActions();
     void preservesEditsAcrossSelectionChanges();
     void appliesStagedConfigurationDiffs();
@@ -689,6 +690,21 @@ void AlarmCatalogWidgetTest::externalApiOwnsEventActionSwitches() {
 
     api.setEventActionEnabled(eventId, "cooler_fan", true, true);
     QVERIFY(api.isEventActionEnabled(eventId, "cooler_fan", true));
+}
+
+void AlarmCatalogWidgetTest::externalApiClearsEventByExactId() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string deviceName = "zone-east";
+    const std::string alarmField = "temp-high";
+    const std::string eventId = "zone-east-3-temp-high";
+
+    api.addEvent(api.createAlarm(deviceName, 3, alarmField,
+                                 EventLevel::General, "temperature high"));
+    QVERIFY(EventManager::instance().findEvent(eventId));
+
+    api.clearEvent(eventId);
+
+    QVERIFY(!EventManager::instance().findEvent(eventId));
 }
 
 void AlarmCatalogWidgetTest::showsSplitCatalogAndPhasedActions() {

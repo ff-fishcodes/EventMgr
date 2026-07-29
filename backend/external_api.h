@@ -65,10 +65,10 @@ public:
                          const std::vector<std::string>& clearActions);
     void setEventActionEnabled(const EventId& eventId,
                                const std::string& actionName,
-                               bool isActive, bool enabled);
+                               bool isActive = true, bool enabled = true);
     bool isEventActionEnabled(const EventId& eventId,
                               const std::string& actionName,
-                              bool isActive) const;
+                              bool isActive = true) const;
 
     void addEvent(const Event& event);
     void clearEvent(const std::string& deviceName, int frameID, const std::string& alarmField);
