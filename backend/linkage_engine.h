@@ -8,8 +8,13 @@
 #include <unordered_set>
 #include <vector>
 #include <string>
+#include <QMetaObject>
 #include <QMutex>
+#include <QPointer>
 #include <QThreadPool>
+
+class QObject;
+class ActionDispatcher;
 
 // ============================================================
 // LinkageEngine — 联动引擎（命名回调制）
@@ -33,12 +38,14 @@ public:
     struct ActionInfo {
         std::string name;          // 内部名
         std::string displayName;   // 中文显示名
-        bool enabled;              // 当前阶段是否启用
+        bool enabled;              // 当前阶段是否有效启用
+        bool available;            // 动作注册当前是否可执行
 
         ActionInfo();
         ActionInfo(const std::string& actionName,
                    const std::string& actionDisplayName,
-                   bool actionEnabled);
+                   bool actionEnabled,
+                   bool actionAvailable);
         ~ActionInfo();
     };
 
@@ -62,8 +69,16 @@ public:
     LinkageEngine& operator=(const LinkageEngine&) = delete;
 
     // 注册能力（displayName 供前端中文显示）
-    void registerAction(const std::string& name, const std::string& displayName,
+    bool registerAction(const std::string& name,
+                        const std::string& displayName,
                         ActionCallback callback);
+    bool registerAction(const std::string& name,
+                        const std::string& displayName,
+                        QObject* executionContext,
+                        ActionCallback callback);
+    bool isActionAvailable(const std::string& name) const;
+    bool isEventActionEnabled(const EventId& eventId, const std::string& name,
+                              bool isActive) const;
 
     void setFallback(FallbackCallback callback);
     void configureEvent(const EventId& eventId,
@@ -75,13 +90,35 @@ public:
 
     void executeActive(const Event& event);
     void executeCleared(const Event& event);
-    void clearAll();
+
+#ifdef EVENTMGR_TESTING
+    void resetForTests();
+#endif
 
     // 按阶段查询某事件的有效联动配置（供前端配置页使用）
     EventActionGroups getEventActionGroups(const EventId& eventId,
                                            EventLevel originalLevel) const;
 
 private:
+    struct ActionRegistration {
+        enum class ExecutionKind {
+            ThreadPool,
+            Context
+        };
+
+        std::string name;
+        std::string displayName;
+        std::shared_ptr<const ActionCallback> callback;
+        ExecutionKind executionKind;
+        QPointer<QObject> executionContext;
+        std::shared_ptr<ActionDispatcher> dispatcher;
+        QMetaObject::Connection connection;
+
+        ActionRegistration();
+        ~ActionRegistration();
+        bool isAvailable() const;
+    };
+
     struct LevelActionConfig {
         std::vector<std::string> activeActions;
         std::vector<std::string> clearActions;
@@ -102,10 +139,9 @@ private:
     void executeNames(const std::vector<std::string>& names,
                       const EventId& eventId, bool isActive);
 
-    // 不可变回调句柄允许锁内安全快照，回调对象本身只在锁外销毁。
+    // 不可变注册快照统一保存动作元数据、回调和执行方式。
     std::unordered_map<std::string,
-        std::shared_ptr<const ActionCallback> > actionTable_;
-    std::unordered_map<std::string, std::string> displayNames_;   // name → 中文名
+        std::shared_ptr<const ActionRegistration> > actionTable_;
     std::unordered_map<EventId,
         std::pair<std::vector<std::string>, std::vector<std::string> > > eventConfig_;
     std::unordered_map<int, LevelActionConfig> levelDefaults_;

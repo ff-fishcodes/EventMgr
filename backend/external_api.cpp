@@ -98,10 +98,23 @@ void ExternalAPI::registerAlarmDef(const std::string& deviceName, int frameID,
     ::registerAlarmDef(deviceName, frameID, alarmField, description, level, isSystem);
 }
 
-void ExternalAPI::registerAction(const std::string& name,
-                                  const std::string& displayName,
-                                  std::function<void()> callback) {
-    LinkageEngine::instance().registerAction(name, displayName, std::move(callback));
+bool ExternalAPI::registerAction(const std::string& name,
+                                 const std::string& displayName,
+                                 std::function<void()> callback) {
+    return LinkageEngine::instance().registerAction(
+        name, displayName, std::move(callback));
+}
+
+bool ExternalAPI::registerAction(const std::string& name,
+                                 const std::string& displayName,
+                                 QObject* executionContext,
+                                 std::function<void()> callback) {
+    return LinkageEngine::instance().registerAction(
+        name, displayName, executionContext, std::move(callback));
+}
+
+bool ExternalAPI::isActionAvailable(const std::string& actionName) const {
+    return LinkageEngine::instance().isActionAvailable(actionName);
 }
 
 void ExternalAPI::configureEvent(const std::string& eventId,
@@ -129,7 +142,8 @@ void ExternalAPI::setEventActionEnabled(const EventId& eventId,
 bool ExternalAPI::isEventActionEnabled(const EventId& eventId,
                                        const std::string& actionName,
                                        bool isActive) const {
-    return configMgr_.isActionEnabled(eventId, actionName, isActive);
+    return LinkageEngine::instance().isEventActionEnabled(
+        eventId, actionName, isActive);
 }
 
 void ExternalAPI::clearEvent(const std::string& deviceName, int frameID,

@@ -10,15 +10,16 @@ BackendBridge::BackendBridge(QObject* parent) : QObject(parent) {}
 BackendBridge::~BackendBridge() {}
 
 BackendBridge::ActionEntry::ActionEntry()
-    : enabled(false) {}
+    : enabled(false), available(false) {}
 
 BackendBridge::ActionEntry::ActionEntry(
         const QString& actionName,
         const QString& actionDisplayName,
-        bool actionEnabled)
+        bool actionEnabled, bool actionAvailable)
     : name(actionName),
       displayName(actionDisplayName),
-      enabled(actionEnabled) {}
+      enabled(actionEnabled),
+      available(actionAvailable) {}
 
 BackendBridge::ActionEntry::~ActionEntry() {}
 
@@ -147,7 +148,7 @@ BackendBridge::EventActionGroups BackendBridge::getEventActionGroups(
         result.activeActions.append(ActionEntry(
             QString::fromStdString(it->name),
             QString::fromStdString(it->displayName),
-            it->enabled));
+            it->enabled, it->available));
     }
     for (std::vector<ExternalAPI::ActionInfo>::const_iterator it =
              backendGroups.clearActions.begin();
@@ -155,7 +156,7 @@ BackendBridge::EventActionGroups BackendBridge::getEventActionGroups(
         result.clearActions.append(ActionEntry(
             QString::fromStdString(it->name),
             QString::fromStdString(it->displayName),
-            it->enabled));
+            it->enabled, it->available));
     }
     return result;
 }

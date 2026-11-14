@@ -20,6 +20,7 @@ SOURCES += \
     event_list_widget.cpp \
     alarm_log_widget.cpp \
     backend_bridge.cpp \
+    ../backend/action_dispatcher.cpp \
     ../backend/external_api.cpp \
     ../backend/event_manager.cpp \
     ../backend/linkage_engine.cpp \
@@ -38,6 +39,7 @@ HEADERS += \
     alarm_catalog_widget.h \
     event_list_widget.h \
     alarm_log_widget.h \
-    backend_bridge.h
+    backend_bridge.h \
+    ../backend/action_dispatcher.h
 
 INCLUDEPATH += .. ../backend

@@ -7,6 +7,7 @@
 
 class EventManager;
 class ConfigManager;
+class QObject;
 
 // ============================================================
 // ExternalAPI — 对外接口层（本需求的唯一门面）
@@ -78,8 +79,11 @@ public:
 
     // ========= 联动配置门面（业务代码不直接依赖 LinkageEngine）=========
 
-    void registerAction(const std::string& name, const std::string& displayName,
+    bool registerAction(const std::string& name, const std::string& displayName,
                         std::function<void()> callback);
+    bool registerAction(const std::string& name, const std::string& displayName,
+                        QObject* executionContext, std::function<void()> callback);
+    bool isActionAvailable(const std::string& actionName) const;
     void configureEvent(const std::string& eventId,
                         const std::vector<std::string>& activeNames,
                         const std::vector<std::string>& clearNames);

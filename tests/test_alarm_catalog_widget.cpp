@@ -668,7 +668,7 @@ void AlarmCatalogWidgetTest::initTestCase() {
 
 void AlarmCatalogWidgetTest::init() {
     ConfigManager::instance().clearAll();
-    LinkageEngine::instance().clearAll();
+    LinkageEngine::instance().resetForTests();
     clearRegisteredAlarmDefs();
     ActionRegistry::setup();
     EventManager::instance().setNotifyCallback(EventManager::NotifyCallback());

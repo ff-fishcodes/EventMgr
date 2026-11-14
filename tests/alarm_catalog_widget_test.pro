@@ -1,6 +1,7 @@
 QT += core gui widgets testlib concurrent
 TEMPLATE = app
 CONFIG += console c++11 testcase
+DEFINES += EVENTMGR_TESTING
 TARGET = test_alarm_catalog_widget
 
 FORMS += \
@@ -13,6 +14,7 @@ SOURCES += \
     ../frontend/alarm_catalog_widget.cpp \
     ../frontend/event_list_widget.cpp \
     ../frontend/backend_bridge.cpp \
+    ../backend/action_dispatcher.cpp \
     ../backend/external_api.cpp \
     ../backend/event_manager.cpp \
     ../backend/linkage_engine.cpp \
@@ -30,6 +32,7 @@ HEADERS += \
     ../frontend/eventmgr_widget.h \
     ../frontend/alarm_catalog_widget.h \
     ../frontend/event_list_widget.h \
-    ../frontend/backend_bridge.h
+    ../frontend/backend_bridge.h \
+    ../backend/action_dispatcher.h
 
 INCLUDEPATH += .. ../backend ../frontend

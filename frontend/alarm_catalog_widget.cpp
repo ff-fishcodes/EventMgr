@@ -398,7 +398,9 @@ void AlarmCatalogWidget::renderActionTable(
         const PendingEventConfig& pending = pendingByEvent_[eventId];
         const QMap<QString, bool>& values = activePhase
             ? pending.activeActions : pending.clearActions;
-        checkBox->setChecked(values.value(action.name, action.enabled));
+        checkBox->setChecked(action.available
+            && values.value(action.name, action.enabled));
+        checkBox->setEnabled(action.available);
         checkBox->setProperty("actionName", action.name);
         checkBox->setProperty("displayName", action.displayName);
         checkBox->setProperty("eventId", eventId);

@@ -4,7 +4,9 @@
 #include "backend/config_manager.h"
 
 #include <QAtomicInt>
+#include <QPointer>
 #include <QProcess>
+#include <QThread>
 #include <QProcessEnvironment>
 #include <QSemaphore>
 #include <QStringList>
@@ -173,10 +175,12 @@ private slots:
     void skipsActionsDisabledThroughConfigManager();
     void suppressesInfoActionsAndFallback();
     void invokesFallbackWithoutHoldingConfigurationLock();
-    void releasesReplacedCallbacksWithoutHoldingConfigurationLock();
+    void rejectsInvalidAndDuplicateActionRegistrations();
+    void dispatchesContextActionOnContextThread();
+    void marksDestroyedContextUnavailable();
+    void resetForTestsClearsEngineState();
     void containsThrowingActionCallbacks();
     void containsThrowingFallbackCallbacks();
-    void keepsEmptyRegisteredActionsQueryableAndSkipsExecution();
     void supportsConcurrentConfigurationQueryAndExecution();
 
 private:
@@ -191,13 +195,13 @@ LinkageEngineTest::~LinkageEngineTest() {}
 
 void LinkageEngineTest::init() {
     config_.clearAll();
-    engine_.clearAll();
+    engine_.resetForTests();
     engine_.setFallback(LinkageEngine::FallbackCallback());
 }
 
 void LinkageEngineTest::cleanup() {
     engine_.setFallback(LinkageEngine::FallbackCallback());
-    engine_.clearAll();
+    engine_.resetForTests();
 }
 
 void LinkageEngineTest::returnsDefaultsBeforeEventActionsAndDeduplicates() {
@@ -248,7 +252,7 @@ void LinkageEngineTest::returnsDefaultsBeforeEventActionsAndDeduplicates() {
 
     const Event event = makeEvent("E-1-A", EventLevel::Emergency);
     engine_.executeActive(event);
-    engine_.clearAll();
+    engine_.resetForTests();
     QCOMPARE(defaultActiveCount.loadAcquire(), 1);
     QCOMPARE(sharedCount.loadAcquire(), 1);
     QCOMPARE(eventActiveCount.loadAcquire(), 1);
@@ -257,7 +261,7 @@ void LinkageEngineTest::returnsDefaultsBeforeEventActionsAndDeduplicates() {
 
     configure();
     engine_.executeCleared(event);
-    engine_.clearAll();
+    engine_.resetForTests();
     QCOMPARE(defaultActiveCount.loadAcquire(), 1);
     QCOMPARE(sharedCount.loadAcquire(), 2);
     QCOMPARE(eventActiveCount.loadAcquire(), 1);
@@ -354,14 +358,14 @@ void LinkageEngineTest::skipsActionsDisabledThroughConfigManager() {
     config_.setActionEnabled(event.id, "shared", true, false);
 
     engine_.executeActive(event);
-    engine_.clearAll();
+    engine_.resetForTests();
     QCOMPARE(invoked.loadAcquire(), 0);
 
     engine_.registerAction("shared", "shared", [&invoked]() { invoked.ref(); });
     engine_.configureEvent("E-1-A", {"shared"}, {"shared"});
     config_.setActionEnabled(event.id, "shared", true, true);
     engine_.executeActive(event);
-    engine_.clearAll();
+    engine_.resetForTests();
     QCOMPARE(invoked.loadAcquire(), 1);
 }
 
@@ -387,7 +391,7 @@ void LinkageEngineTest::suppressesInfoActionsAndFallback() {
     const Event info = makeEvent("E-1-I", EventLevel::Info);
     engine_.executeActive(info);
     engine_.executeCleared(info);
-    engine_.clearAll(); // Wait for any incorrectly submitted asynchronous work.
+    engine_.resetForTests(); // Wait for any incorrectly submitted asynchronous work.
 
     QCOMPARE(actionCount.loadAcquire(), 0);
     QCOMPARE(fallbackCount.loadAcquire(), 0);
@@ -431,32 +435,103 @@ void LinkageEngineTest::invokesFallbackWithoutHoldingConfigurationLock() {
     engine_.setFallback(LinkageEngine::FallbackCallback());
 }
 
-void LinkageEngineTest::releasesReplacedCallbacksWithoutHoldingConfigurationLock() {
-    const char marker[] = "EVENTMGR_REENTRANT_DESTRUCTOR_CHILD";
-    const char testFunction[] =
-        "releasesReplacedCallbacksWithoutHoldingConfigurationLock";
-    if (!isIsolatedChild(marker, testFunction)) {
-        const ChildProcessResult child = runIsolatedTest(marker, testFunction, 3000);
-        QVERIFY2(child.started, qPrintable(child.error));
-        QVERIFY2(child.reaped, "timed-out callback destructor child could not be reaped");
-        QVERIFY2(child.completedWithinTimeout,
-                 "callback capture destructor re-entry deadlocked configuration");
-        QVERIFY2(child.exitStatus == QProcess::NormalExit, child.output.constData());
-        QVERIFY2(child.exitCode == 0, child.output.constData());
-        return;
-    }
+void LinkageEngineTest::rejectsInvalidAndDuplicateActionRegistrations() {
+    QVERIFY(!engine_.registerAction("", "empty name", []() {}));
+    QVERIFY(!engine_.registerAction(
+        "empty_callback", "empty callback", LinkageEngine::ActionCallback()));
+    QVERIFY(!engine_.registerAction(
+        "null_context", "null context", static_cast<QObject*>(NULL), []() {}));
 
-    std::shared_ptr<RegisterActionOnDestruction> captured(
-        new RegisterActionOnDestruction(&engine_));
-    engine_.registerAction("replace_me", "replace me", [captured]() {});
-    captured.reset();
+    QThread threadObject;
+    QVERIFY(!engine_.registerAction(
+        "thread_context", "thread context", &threadObject, []() {}));
 
-    engine_.registerAction("replace_me", "replacement", []() {});
-    engine_.configureEvent("E-1-A", {"from_destructor"}, {});
+    QAtomicInt originalCount(0);
+    QAtomicInt replacementCount(0);
+    QVERIFY(engine_.registerAction("unique", "", [&originalCount]() {
+        originalCount.ref();
+    }));
+    QVERIFY(!engine_.registerAction("unique", "replacement", [&replacementCount]() {
+        replacementCount.ref();
+    }));
+    QVERIFY(engine_.isActionAvailable("unique"));
+    QVERIFY(!engine_.isActionAvailable("missing"));
+
+    engine_.configureEvent("E-1-A", {"unique"}, {});
     const LinkageEngine::EventActionGroups groups =
         engine_.getEventActionGroups("E-1-A", EventLevel::Emergency);
-    QCOMPARE(displayNames(groups.activeActions),
-             QStringList() << "registered from destructor");
+    QCOMPARE(displayNames(groups.activeActions), QStringList() << "unique");
+
+    engine_.executeActive(makeEvent("E-1-A", EventLevel::Emergency));
+    engine_.resetForTests();
+    QCOMPARE(originalCount.loadAcquire(), 1);
+    QCOMPARE(replacementCount.loadAcquire(), 0);
+}
+
+void LinkageEngineTest::dispatchesContextActionOnContextThread() {
+    QThread worker;
+    QObject context;
+    context.moveToThread(&worker);
+    worker.start();
+
+    QSemaphore invoked;
+    QAtomicInt ranOnContextThread(0);
+    QVERIFY(engine_.registerAction("context", "context", &context,
+                                   [&context, &invoked, &ranOnContextThread]() {
+        if (QThread::currentThread() == context.thread()) {
+            ranOnContextThread.storeRelease(1);
+        }
+        invoked.release();
+    }));
+    engine_.configureEvent("E-1-A", {"context"}, {});
+    engine_.executeActive(makeEvent("E-1-A", EventLevel::Emergency));
+
+    QVERIFY2(invoked.tryAcquire(1, 2000), "context callback was not delivered");
+    QCOMPARE(ranOnContextThread.loadAcquire(), 1);
+
+    QVERIFY(QMetaObject::invokeMethod(&context, [&context]() {
+        context.moveToThread(QCoreApplication::instance()->thread());
+    }, Qt::BlockingQueuedConnection));
+    worker.quit();
+    QVERIFY(worker.wait(2000));
+}
+
+void LinkageEngineTest::marksDestroyedContextUnavailable() {
+    QObject* context = new QObject();
+    QAtomicInt invoked(0);
+    QVERIFY(engine_.registerAction("context", "context", context, [&invoked]() {
+        invoked.ref();
+    }));
+    engine_.configureEvent("E-1-A", {"context"}, {});
+    delete context;
+
+    QVERIFY(!engine_.isActionAvailable("context"));
+    QVERIFY(!engine_.isEventActionEnabled("E-1-A", "context", true));
+    const LinkageEngine::EventActionGroups groups =
+        engine_.getEventActionGroups("E-1-A", EventLevel::Emergency);
+    QCOMPARE(groups.activeActions.size(), static_cast<size_t>(1));
+    QVERIFY(!groups.activeActions.front().available);
+    QVERIFY(!groups.activeActions.front().enabled);
+
+    engine_.executeActive(makeEvent("E-1-A", EventLevel::Emergency));
+    QCOMPARE(invoked.loadAcquire(), 0);
+}
+
+void LinkageEngineTest::resetForTestsClearsEngineState() {
+    QAtomicInt invoked(0);
+    QVERIFY(engine_.registerAction("action", "action", [&invoked]() { invoked.ref(); }));
+    engine_.configureEvent("E-1-A", {"action"}, {});
+    engine_.setLevelDefault(EventLevel::Emergency, {"action"}, {});
+    engine_.setFallback([](const std::string&, bool) {});
+
+    engine_.resetForTests();
+
+    QVERIFY(!engine_.isActionAvailable("action"));
+    const LinkageEngine::EventActionGroups groups =
+        engine_.getEventActionGroups("E-1-A", EventLevel::Emergency);
+    QVERIFY(groups.activeActions.empty());
+    QVERIFY(groups.clearActions.empty());
+    QVERIFY(engine_.registerAction("action", "replacement", []() {}));
 }
 
 void LinkageEngineTest::containsThrowingActionCallbacks() {
@@ -479,7 +554,7 @@ void LinkageEngineTest::containsThrowingActionCallbacks() {
     });
     engine_.configureEvent("E-1-A", {"throws"}, {});
     engine_.executeActive(makeEvent("E-1-A", EventLevel::Emergency));
-    engine_.clearAll();
+    engine_.resetForTests();
     QCOMPARE(invocationCount.loadAcquire(), 1);
 }
 
@@ -503,31 +578,6 @@ void LinkageEngineTest::containsThrowingFallbackCallbacks() {
     });
     engine_.executeActive(makeEvent("E-1-A", EventLevel::Emergency));
     QCOMPARE(invocationCount.loadAcquire(), 1);
-}
-
-void LinkageEngineTest::keepsEmptyRegisteredActionsQueryableAndSkipsExecution() {
-    const char marker[] = "EVENTMGR_EMPTY_ACTION_CHILD";
-    const char testFunction[] =
-        "keepsEmptyRegisteredActionsQueryableAndSkipsExecution";
-    if (!isIsolatedChild(marker, testFunction)) {
-        const ChildProcessResult child = runIsolatedTest(marker, testFunction, 3000);
-        QVERIFY2(child.started, qPrintable(child.error));
-        QVERIFY2(child.reaped, "empty action child could not be reaped");
-        QVERIFY2(child.completedWithinTimeout, "empty action child timed out");
-        QVERIFY2(child.exitStatus == QProcess::NormalExit, child.output.constData());
-        QVERIFY2(child.exitCode == 0, child.output.constData());
-        return;
-    }
-
-    engine_.registerAction("empty", "empty display", LinkageEngine::ActionCallback());
-    engine_.configureEvent("E-1-A", {"empty"}, {});
-    const LinkageEngine::EventActionGroups groups =
-        engine_.getEventActionGroups("E-1-A", EventLevel::Emergency);
-    QCOMPARE(names(groups.activeActions), QStringList() << "empty");
-    QCOMPARE(displayNames(groups.activeActions), QStringList() << "empty display");
-
-    engine_.executeActive(makeEvent("E-1-A", EventLevel::Emergency));
-    engine_.clearAll();
 }
 
 void LinkageEngineTest::supportsConcurrentConfigurationQueryAndExecution() {
@@ -621,7 +671,7 @@ void LinkageEngineTest::supportsConcurrentConfigurationQueryAndExecution() {
     writer.join();
     firstReader.join();
     secondReader.join();
-    engine_.clearAll();
+    engine_.resetForTests();
 
     QVERIFY2(duplicateDetected.loadAcquire() == 0, diagnostic.c_str());
     QVERIFY(actionInvocationCount.loadAcquire() > 0);

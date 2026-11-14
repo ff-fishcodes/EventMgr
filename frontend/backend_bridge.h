@@ -64,11 +64,12 @@ public:
         QString name;
         QString displayName;
         bool enabled;
+        bool available;
 
         ActionEntry();
         ActionEntry(const QString& actionName,
                     const QString& actionDisplayName,
-                    bool actionEnabled);
+                    bool actionEnabled, bool actionAvailable);
         ~ActionEntry();
     };
 

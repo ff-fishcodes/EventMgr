@@ -54,6 +54,10 @@
 - action 可用性与用户事件开关分离；有效 enabled 为两者合取。不可用项在前端保留，但取消勾选并禁用，不显示说明。
 - callback 保持无参数、fire-and-forget；异常捕获记录，不重试、不传播。
 - 不扩展 fallback，不提供生产清空接口；测试隔离使用测试专用 seam。
+- 用户确认测试 seam 采用仅在 `EVENTMGR_TESTING` 构建宏下可见的 `LinkageEngine::resetForTests()`；发布构建不包含此接口。
+- 用户确认 `resetForTests()` 先等待已启动的线程池动作结束，再清空状态；对外部执行上下文中尚未送达的队列调用，断开连接并销毁 dispatcher，使其安全丢弃，不等待外部线程队列。
+- 用户确认 `resetForTests()` 仅由创建 `LinkageEngine` 的测试线程在停止事件触发后的 teardown 调用；不定义跨线程调用语义。
+- 用户授权测试接口细节由实现决定：`resetForTests()` 恢复 `LinkageEngine` 的初始状态，清除动作注册、事件联动、等级默认和 fallback；`ConfigManager` 的动作开关由测试独立重建或重置，联动引擎不跨模块修改配置状态。
 
 ### 调用方契约
 

@@ -105,7 +105,7 @@ std::unordered_map<std::string,
 - context 销毁后 registration 和事件绑定继续保留，action 名仍被占用，不能同名重新注册。
 - 模块不额外连接 `destroyed` 信号，不维护销毁原子状态。
 
-`LinkageEngine` 是进程级单例，析构发生于软件关闭。析构前调用方必须停止注册、查询和事件触发。生产析构等待线程池已提交任务完成，但不保证外部 context 队列全部执行。测试隔离使用仅测试构建可见的 reset seam，生产构建不暴露清空能力；具体测试接口由实现决定。
+`LinkageEngine` 是进程级单例，析构发生于软件关闭。析构前调用方必须停止注册、查询和事件触发。生产析构等待线程池已提交任务完成，但不保证外部 context 队列全部执行。测试隔离使用仅 `EVENTMGR_TESTING` 构建可见的 `resetForTests()`：它等待线程池已启动任务结束，断开并销毁 dispatcher 以丢弃尚未送达的 context 队列调用，再清空动作注册、事件联动、等级默认和 fallback。该接口仅由创建引擎的测试线程在停止触发事件后的 teardown 调用；生产构建不暴露清空能力，且不修改 `ConfigManager` 配置。
 
 ## 6. 回调契约
 
