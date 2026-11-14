@@ -4,6 +4,7 @@
 #include "linkage_engine.h"
 #include "stubs/log_writer.h"
 #include "system_events.h"
+#include <algorithm>
 #include <sstream>
 #include <utility>
 
@@ -141,7 +142,52 @@ void ExternalAPI::clearEvent(const std::string& eventId) {
 }
 
 std::vector<Event> ExternalAPI::getActiveEvents() const {
-    return eventMgr_.getActiveEvents();
+    std::vector<Event> events = eventMgr_.getActiveEvents();
+    for (Event& event : events) {
+        event.effectiveLevel = configMgr_.getEffectiveLevel(event.id, event.originalLevel);
+    }
+    return events;
+}
+
+std::vector<Event> ExternalAPI::getActiveEvents(const std::string& deviceName) const {
+    std::vector<Event> events = getActiveEvents();
+    events.erase(std::remove_if(events.begin(), events.end(),
+        [&deviceName](const Event& event) { return event.deviceName != deviceName; }),
+        events.end());
+    return events;
+}
+
+std::vector<Event> ExternalAPI::getActiveEvents(EventLevel level) const {
+    std::vector<Event> events = getActiveEvents();
+    events.erase(std::remove_if(events.begin(), events.end(),
+        [level](const Event& event) { return event.effectiveLevel != level; }),
+        events.end());
+    return events;
+}
+
+std::vector<Event> ExternalAPI::getActiveEvents(
+        const std::string& deviceName, EventLevel level) const {
+    std::vector<Event> events = getActiveEvents(level);
+    events.erase(std::remove_if(events.begin(), events.end(),
+        [&deviceName](const Event& event) { return event.deviceName != deviceName; }),
+        events.end());
+    return events;
+}
+
+bool ExternalAPI::hasActiveEvents() const {
+    return !getActiveEvents().empty();
+}
+
+bool ExternalAPI::hasActiveEvents(const std::string& deviceName) const {
+    return !getActiveEvents(deviceName).empty();
+}
+
+bool ExternalAPI::hasActiveEvents(EventLevel level) const {
+    return !getActiveEvents(level).empty();
+}
+
+bool ExternalAPI::hasActiveEvents(const std::string& deviceName, EventLevel level) const {
+    return !getActiveEvents(deviceName, level).empty();
 }
 
 std::vector<AlarmDef> ExternalAPI::getAlarmCatalog() const {

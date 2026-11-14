@@ -100,8 +100,16 @@ public:
 
     // ========= 查询方法 =========
 
-    // 获取当前所有活跃事件
+    // 按查询时有效等级精确筛选；屏蔽事件仍计入。
     std::vector<Event> getActiveEvents() const;
+    std::vector<Event> getActiveEvents(const std::string& deviceName) const;
+    std::vector<Event> getActiveEvents(EventLevel level) const;
+    std::vector<Event> getActiveEvents(const std::string& deviceName, EventLevel level) const;
+
+    bool hasActiveEvents() const;
+    bool hasActiveEvents(const std::string& deviceName) const;
+    bool hasActiveEvents(EventLevel level) const;
+    bool hasActiveEvents(const std::string& deviceName, EventLevel level) const;
 
     // 获取全量报警目录（含降级/屏蔽状态），供前端配置页面使用
     std::vector<AlarmDef> getAlarmCatalog() const;
