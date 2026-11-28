@@ -16,6 +16,7 @@
 #include <QStyle>
 #include <QTableWidget>
 #include <QTabWidget>
+#include <QThread>
 #include <QTreeWidget>
 
 #include "action_registry.h"
@@ -638,6 +639,13 @@ private slots:
     void cleanup();
 
     void externalApiOwnsEventActionSwitches();
+    void externalApiReportsCompensationCapability();
+    void externalApiClosesAndRevertsSuccessfulAction();
+    void externalApiRevertsRepeatedSuccessOnlyOnce();
+    void externalApiOnlyClosesSuccessfulAction();
+    void externalApiDoesNotTrackClearActionSuccess();
+    void externalApiUsesOriginalContextForCompensation();
+    void externalApiDoesNotRetryFailedCompensation();
     void externalApiOwnsLinkageQueriesAndFallback();
     void externalApiClearsEventByExactId();
     void showsSplitCatalogAndPhasedActions();
@@ -691,6 +699,219 @@ void AlarmCatalogWidgetTest::externalApiOwnsEventActionSwitches() {
 
     api.setEventActionEnabled(eventId, "cooler_fan", true, true);
     QVERIFY(api.isEventActionEnabled(eventId, "cooler_fan", true));
+}
+
+void AlarmCatalogWidgetTest::externalApiReportsCompensationCapability() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = "device-1-compensable";
+
+    QVERIFY(api.registerAction("legacy_action", "Legacy", []() {}));
+    QVERIFY(api.registerAction(
+        "compensable_action", "Compensable", []() {}, []() {}));
+    api.configureEvent(
+        eventId, {"legacy_action", "compensable_action"}, {});
+
+    const ExternalAPI::EventActionGroups groups =
+        api.getEventActionGroups(eventId, EventLevel::General);
+    QCOMPARE(static_cast<int>(groups.activeActions.size()), 2);
+    QVERIFY(!groups.activeActions[0].compensable);
+    QVERIFY(!groups.activeActions[0].reversible);
+    QVERIFY(groups.activeActions[1].compensable);
+    QVERIFY(!groups.activeActions[1].reversible);
+}
+
+void AlarmCatalogWidgetTest::externalApiClosesAndRevertsSuccessfulAction() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = "device-1-success";
+    QSemaphore executed;
+    QSemaphore compensated;
+    bool compensationSawDisabled = false;
+
+    QVERIFY(api.registerAction(
+        "reversible_action", "Reversible",
+        [&executed]() { executed.release(); },
+        [&api, &eventId, &compensated, &compensationSawDisabled]() {
+            compensationSawDisabled = !api.isEventActionEnabled(
+                eventId, "reversible_action", true);
+            compensated.release();
+        }));
+    api.configureEvent(eventId, {"reversible_action"}, {});
+
+    api.addEvent(api.createAlarm(
+        "device", 1, "success", EventLevel::General, "Success"));
+    QVERIFY(executed.tryAcquire(1, 1000));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        api.getEventActionGroups(eventId, EventLevel::General)
+            .activeActions[0].reversible,
+        1000);
+
+    api.closeActiveActions({ExternalAPI::ActionCloseRequest(
+        eventId, "reversible_action", true)});
+
+    QVERIFY(!api.isEventActionEnabled(eventId, "reversible_action", true));
+    QVERIFY(compensated.tryAcquire(1, 1000));
+    QVERIFY(compensationSawDisabled);
+    QVERIFY(!api.getEventActionGroups(eventId, EventLevel::General)
+                 .activeActions[0].reversible);
+}
+
+void AlarmCatalogWidgetTest::externalApiRevertsRepeatedSuccessOnlyOnce() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = "device-1-repeat";
+    QSemaphore executed;
+    QSemaphore compensated;
+
+    QVERIFY(api.registerAction(
+        "repeated_action", "Repeated",
+        [&executed]() { executed.release(); },
+        [&compensated]() { compensated.release(); }));
+    api.configureEvent(eventId, {"repeated_action"}, {});
+    const Event event = api.createAlarm(
+        "device", 1, "repeat", EventLevel::General, "Repeat");
+
+    api.addEvent(event);
+    QVERIFY(executed.tryAcquire(1, 1000));
+    api.clearEvent(event.id);
+    api.addEvent(event);
+    QVERIFY(executed.tryAcquire(1, 1000));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        api.getEventActionGroups(eventId, EventLevel::General)
+            .activeActions[0].reversible,
+        1000);
+
+    const std::vector<ExternalAPI::ActionCloseRequest> closures = {
+        ExternalAPI::ActionCloseRequest(eventId, "repeated_action", true)};
+    api.closeActiveActions(closures);
+    QVERIFY(compensated.tryAcquire(1, 1000));
+    api.closeActiveActions(closures);
+    QVERIFY(!compensated.tryAcquire(1, 100));
+}
+
+void AlarmCatalogWidgetTest::externalApiOnlyClosesSuccessfulAction() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = "device-1-close-only";
+    QSemaphore executed;
+    QSemaphore compensated;
+
+    QVERIFY(api.registerAction(
+        "close_only_action", "Close only",
+        [&executed]() { executed.release(); },
+        [&compensated]() { compensated.release(); }));
+    api.configureEvent(eventId, {"close_only_action"}, {});
+    api.addEvent(api.createAlarm(
+        "device", 1, "close-only", EventLevel::General, "Close only"));
+    QVERIFY(executed.tryAcquire(1, 1000));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        api.getEventActionGroups(eventId, EventLevel::General)
+            .activeActions[0].reversible,
+        1000);
+
+    api.closeActiveActions({ExternalAPI::ActionCloseRequest(
+        eventId, "close_only_action", false)});
+
+    QVERIFY(!api.isEventActionEnabled(eventId, "close_only_action", true));
+    QVERIFY(!compensated.tryAcquire(1, 100));
+    QVERIFY(api.getEventActionGroups(eventId, EventLevel::General)
+                .activeActions[0].reversible);
+}
+
+void AlarmCatalogWidgetTest::externalApiDoesNotTrackClearActionSuccess() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = "device-1-clear-only";
+    QSemaphore cleared;
+
+    QVERIFY(api.registerAction(
+        "clear_action", "Clear",
+        [&cleared]() { cleared.release(); }, []() {}));
+    api.configureEvent(eventId, {}, {"clear_action"});
+    const Event event = api.createAlarm(
+        "device", 1, "clear-only", EventLevel::General, "Clear");
+    api.addEvent(event);
+    api.clearEvent(event.id);
+    QVERIFY(cleared.tryAcquire(1, 1000));
+
+    const ExternalAPI::EventActionGroups groups =
+        api.getEventActionGroups(eventId, EventLevel::General);
+    QVERIFY(groups.clearActions[0].compensable);
+    QVERIFY(!groups.clearActions[0].reversible);
+}
+
+void AlarmCatalogWidgetTest::externalApiUsesOriginalContextForCompensation() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = "device-1-context";
+    QThread contextThread;
+    QObject context;
+    context.moveToThread(&contextThread);
+    contextThread.start();
+    QSemaphore executed;
+    QSemaphore compensated;
+    QThread* executionThread = NULL;
+    QThread* compensationThread = NULL;
+
+    QVERIFY(api.registerAction(
+        "context_action", "Context", &context,
+        [&executed, &executionThread]() {
+            executionThread = QThread::currentThread();
+            executed.release();
+        },
+        [&compensated, &compensationThread]() {
+            compensationThread = QThread::currentThread();
+            compensated.release();
+        }));
+    api.configureEvent(eventId, {"context_action"}, {});
+    api.addEvent(api.createAlarm(
+        "device", 1, "context", EventLevel::General, "Context"));
+    QVERIFY(executed.tryAcquire(1, 1000));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        api.getEventActionGroups(eventId, EventLevel::General)
+            .activeActions[0].reversible,
+        1000);
+
+    api.closeActiveActions({ExternalAPI::ActionCloseRequest(
+        eventId, "context_action", true)});
+    QVERIFY(compensated.tryAcquire(1, 1000));
+    QCOMPARE(executionThread, &contextThread);
+    QCOMPARE(compensationThread, &contextThread);
+
+    QThread* mainThread = QCoreApplication::instance()->thread();
+    QVERIFY(QMetaObject::invokeMethod(
+        &context,
+        [&context, mainThread]() { context.moveToThread(mainThread); },
+        Qt::BlockingQueuedConnection));
+    contextThread.quit();
+    QVERIFY(contextThread.wait(1000));
+}
+
+void AlarmCatalogWidgetTest::externalApiDoesNotRetryFailedCompensation() {
+    ExternalAPI& api = ExternalAPI::instance();
+    const std::string eventId = "device-1-failed-compensation";
+    QSemaphore executed;
+    QSemaphore attempted;
+
+    QVERIFY(api.registerAction(
+        "failed_compensation", "Failed compensation",
+        [&executed]() { executed.release(); },
+        [&attempted]() {
+            attempted.release();
+            throw std::runtime_error("failed");
+        }));
+    api.configureEvent(eventId, {"failed_compensation"}, {});
+    api.addEvent(api.createAlarm(
+        "device", 1, "failed-compensation",
+        EventLevel::General, "Failed compensation"));
+    QVERIFY(executed.tryAcquire(1, 1000));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        api.getEventActionGroups(eventId, EventLevel::General)
+            .activeActions[0].reversible,
+        1000);
+
+    const std::vector<ExternalAPI::ActionCloseRequest> closures = {
+        ExternalAPI::ActionCloseRequest(eventId, "failed_compensation", true)};
+    api.closeActiveActions(closures);
+    QVERIFY(attempted.tryAcquire(1, 1000));
+    api.closeActiveActions(closures);
+    QVERIFY(!attempted.tryAcquire(1, 100));
+    QVERIFY(!api.isEventActionEnabled(eventId, "failed_compensation", true));
 }
 
 void AlarmCatalogWidgetTest::externalApiOwnsLinkageQueriesAndFallback() {

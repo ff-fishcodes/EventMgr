@@ -11,21 +11,33 @@
 ExternalAPI* ExternalAPI::instance_ = NULL;
 
 ExternalAPI::ActionInfo::ActionInfo()
-    : enabled(false) {}
+    : enabled(false), available(false), compensable(false), reversible(false) {}
 
 ExternalAPI::ActionInfo::ActionInfo(
         const std::string& actionName,
         const std::string& actionDisplayName,
-        bool actionEnabled)
+        bool actionEnabled, bool actionAvailable,
+        bool actionCompensable, bool actionReversible)
     : name(actionName),
       displayName(actionDisplayName),
-      enabled(actionEnabled) {}
+      enabled(actionEnabled),
+      available(actionAvailable),
+      compensable(actionCompensable),
+      reversible(actionReversible) {}
 
 ExternalAPI::ActionInfo::~ActionInfo() {}
 
 ExternalAPI::EventActionGroups::EventActionGroups() {}
 
 ExternalAPI::EventActionGroups::~EventActionGroups() {}
+
+ExternalAPI::ActionCloseRequest::ActionCloseRequest(
+        const EventId& closureEventId,
+        const std::string& closureActionName,
+        bool shouldRevert)
+    : eventId(closureEventId),
+      actionName(closureActionName),
+      revoke(shouldRevert) {}
 
 ExternalAPI& ExternalAPI::instance() { return *instance_; }
 void ExternalAPI::setInstance(ExternalAPI* api) { instance_ = api; }
@@ -107,10 +119,28 @@ bool ExternalAPI::registerAction(const std::string& name,
 
 bool ExternalAPI::registerAction(const std::string& name,
                                  const std::string& displayName,
+                                 std::function<void()> callback,
+                                 std::function<void()> compensation) {
+    return LinkageEngine::instance().registerAction(
+        name, displayName, std::move(callback), std::move(compensation));
+}
+
+bool ExternalAPI::registerAction(const std::string& name,
+                                 const std::string& displayName,
                                  QObject* executionContext,
                                  std::function<void()> callback) {
     return LinkageEngine::instance().registerAction(
         name, displayName, executionContext, std::move(callback));
+}
+
+bool ExternalAPI::registerAction(const std::string& name,
+                                 const std::string& displayName,
+                                 QObject* executionContext,
+                                 std::function<void()> callback,
+                                 std::function<void()> compensation) {
+    return LinkageEngine::instance().registerAction(
+        name, displayName, executionContext,
+        std::move(callback), std::move(compensation));
 }
 
 bool ExternalAPI::isActionAvailable(const std::string& actionName) const {
@@ -144,6 +174,17 @@ bool ExternalAPI::isEventActionEnabled(const EventId& eventId,
                                        bool isActive) const {
     return LinkageEngine::instance().isEventActionEnabled(
         eventId, actionName, isActive);
+}
+
+void ExternalAPI::closeActiveActions(
+        const std::vector<ActionCloseRequest>& closures) {
+    std::vector<LinkageEngine::ActionCloseRequest> engineClosures;
+    for (std::vector<ActionCloseRequest>::const_iterator it = closures.begin();
+         it != closures.end(); ++it) {
+        engineClosures.push_back(LinkageEngine::ActionCloseRequest(
+            it->eventId, it->actionName, it->revoke));
+    }
+    LinkageEngine::instance().closeActiveActions(engineClosures);
 }
 
 void ExternalAPI::clearEvent(const std::string& deviceName, int frameID,
@@ -229,13 +270,15 @@ ExternalAPI::EventActionGroups ExternalAPI::getEventActionGroups(
              engineGroups.activeActions.begin();
          it != engineGroups.activeActions.end(); ++it) {
         result.activeActions.push_back(ActionInfo(
-            it->name, it->displayName, it->enabled));
+            it->name, it->displayName, it->enabled, it->available,
+            it->compensable, it->reversible));
     }
     for (std::vector<LinkageEngine::ActionInfo>::const_iterator it =
              engineGroups.clearActions.begin();
          it != engineGroups.clearActions.end(); ++it) {
         result.clearActions.push_back(ActionInfo(
-            it->name, it->displayName, it->enabled));
+            it->name, it->displayName, it->enabled, it->available,
+            it->compensable, it->reversible));
     }
     return result;
 }

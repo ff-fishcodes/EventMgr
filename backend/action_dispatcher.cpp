@@ -5,6 +5,10 @@ ActionDispatcher::ActionDispatcher(QObject* parent)
 
 ActionDispatcher::~ActionDispatcher() {}
 
-void ActionDispatcher::dispatch() {
-    emit requested();
+void ActionDispatcher::dispatch(const QString& eventId) {
+    emit requested(eventId);
+}
+
+void ActionDispatcher::dispatchCompensation() {
+    emit compensationRequested();
 }

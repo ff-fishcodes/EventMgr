@@ -27,16 +27,19 @@ void appendUnique(const std::vector<std::string>& source,
 class ActionTask : public QRunnable {
     std::string name_;
     std::shared_ptr<const LinkageEngine::ActionCallback> callback_;
+    std::function<void()> onSuccess_;
 public:
     ActionTask(const std::string& name,
-               const std::shared_ptr<const LinkageEngine::ActionCallback>& callback)
-        : name_(name), callback_(callback) {
+               const std::shared_ptr<const LinkageEngine::ActionCallback>& callback,
+               std::function<void()> onSuccess = std::function<void()>())
+        : name_(name), callback_(callback), onSuccess_(std::move(onSuccess)) {
         setAutoDelete(true);
     }
     ~ActionTask() {}
     void run() override {
         try {
             (*callback_)();
+            if (onSuccess_) onSuccess_();
         } catch (const std::exception& error) {
             qWarning("Linkage action '%s' threw: %s", name_.c_str(), error.what());
         } catch (...) {
@@ -62,17 +65,22 @@ void invokeFallback(
 } // namespace
 
 LinkageEngine::ActionInfo::ActionInfo()
-    : name(), displayName(), enabled(false), available(false) {}
+    : name(), displayName(), enabled(false), available(false),
+      compensable(false), reversible(false) {}
 
 LinkageEngine::ActionInfo::ActionInfo(
         const std::string& actionName,
         const std::string& actionDisplayName,
         bool actionEnabled,
-        bool actionAvailable)
+        bool actionAvailable,
+        bool actionCompensable,
+        bool actionReversible)
     : name(actionName),
       displayName(actionDisplayName),
       enabled(actionEnabled),
-      available(actionAvailable) {}
+      available(actionAvailable),
+      compensable(actionCompensable),
+      reversible(actionReversible) {}
 
 LinkageEngine::ActionInfo::~ActionInfo() {}
 
@@ -81,10 +89,18 @@ LinkageEngine::EventActionGroups::EventActionGroups()
 
 LinkageEngine::EventActionGroups::~EventActionGroups() {}
 
+LinkageEngine::ActionCloseRequest::ActionCloseRequest(
+        const EventId& closureEventId,
+        const std::string& closureActionName,
+        bool shouldRevert)
+    : eventId(closureEventId),
+      actionName(closureActionName),
+      revoke(shouldRevert) {}
+
 LinkageEngine::ActionRegistration::ActionRegistration()
-    : name(), displayName(), callback(),
+    : name(), displayName(), callback(), compensation(),
       executionKind(ExecutionKind::ThreadPool),
-      executionContext(), dispatcher(), connection() {}
+      executionContext(), dispatcher(), connection(), compensationConnection() {}
 
 LinkageEngine::ActionRegistration::~ActionRegistration() {}
 
@@ -147,8 +163,47 @@ bool LinkageEngine::registerAction(const std::string& name,
 
 bool LinkageEngine::registerAction(const std::string& name,
                                    const std::string& displayName,
+                                   ActionCallback callback,
+                                   ActionCallback compensation) {
+    QMutexLocker locker(&configMutex_);
+    if (name.empty()) {
+        qWarning("Linkage action registration rejected: empty name");
+        return false;
+    }
+    if (!callback || !compensation) {
+        qWarning("Linkage action '%s' registration rejected: empty callback",
+                 name.c_str());
+        return false;
+    }
+    if (actionTable_.find(name) != actionTable_.end()) {
+        qWarning("Linkage action '%s' registration rejected: duplicate name",
+                 name.c_str());
+        return false;
+    }
+
+    std::shared_ptr<ActionRegistration> registration(new ActionRegistration());
+    registration->name = name;
+    registration->displayName = displayName.empty() ? name : displayName;
+    registration->callback.reset(new ActionCallback(std::move(callback)));
+    registration->compensation.reset(new ActionCallback(std::move(compensation)));
+    registration->executionKind = ActionRegistration::ExecutionKind::ThreadPool;
+    actionTable_.insert(std::make_pair(name, registration));
+    return true;
+}
+
+bool LinkageEngine::registerAction(const std::string& name,
+                                   const std::string& displayName,
                                    QObject* executionContext,
                                    ActionCallback callback) {
+    return registerAction(name, displayName, executionContext,
+                          std::move(callback), ActionCallback());
+}
+
+bool LinkageEngine::registerAction(const std::string& name,
+                                   const std::string& displayName,
+                                   QObject* executionContext,
+                                   ActionCallback callback,
+                                   ActionCallback compensation) {
     QMutexLocker locker(&configMutex_);
     if (name.empty()) {
         qWarning("Linkage action registration rejected: empty name");
@@ -179,6 +234,10 @@ bool LinkageEngine::registerAction(const std::string& name,
     registration->name = name;
     registration->displayName = displayName.empty() ? name : displayName;
     registration->callback.reset(new ActionCallback(std::move(callback)));
+    if (compensation) {
+        registration->compensation.reset(
+            new ActionCallback(std::move(compensation)));
+    }
     registration->executionKind = ActionRegistration::ExecutionKind::Context;
     registration->executionContext = executionContext;
     registration->dispatcher.reset(new ActionDispatcher());
@@ -188,7 +247,7 @@ bool LinkageEngine::registerAction(const std::string& name,
     registration->connection = QObject::connect(
         registration->dispatcher.get(), &ActionDispatcher::requested,
         executionContext,
-        [weakRegistration]() {
+        [weakRegistration, this](const QString& eventId) {
             const std::shared_ptr<ActionRegistration> current =
                 weakRegistration.lock();
             if (!current) return;
@@ -199,6 +258,10 @@ bool LinkageEngine::registerAction(const std::string& name,
             }
             try {
                 (*current->callback)();
+                if (current->compensation) {
+                    recordSuccessfulExecution(
+                        eventId.toStdString(), current->name);
+                }
             } catch (const std::exception& error) {
                 qWarning("Linkage action '%s' threw: %s",
                          current->name.c_str(), error.what());
@@ -212,6 +275,36 @@ bool LinkageEngine::registerAction(const std::string& name,
         qWarning("Linkage action '%s' registration rejected: connection failed",
                  name.c_str());
         return false;
+    }
+    if (registration->compensation) {
+        registration->compensationConnection = QObject::connect(
+            registration->dispatcher.get(),
+            &ActionDispatcher::compensationRequested,
+            executionContext,
+            [weakRegistration]() {
+                const std::shared_ptr<ActionRegistration> current =
+                    weakRegistration.lock();
+                if (!current || current->executionContext.isNull() ||
+                        !current->compensation) {
+                    return;
+                }
+                try {
+                    (*current->compensation)();
+                } catch (const std::exception& error) {
+                    qWarning("Linkage action '%s' compensation threw: %s",
+                             current->name.c_str(), error.what());
+                } catch (...) {
+                    qWarning("Linkage action '%s' compensation threw an unknown exception",
+                             current->name.c_str());
+                }
+            },
+            Qt::QueuedConnection);
+        if (!registration->compensationConnection) {
+            QObject::disconnect(registration->connection);
+            qWarning("Linkage action '%s' registration rejected: compensation connection failed",
+                     name.c_str());
+            return false;
+        }
     }
     if (registration->executionContext.isNull()) {
         QObject::disconnect(registration->connection);
@@ -241,6 +334,50 @@ bool LinkageEngine::isEventActionEnabled(const EventId& eventId,
             actionTable_.find(name);
     return found != actionTable_.end() && found->second->isAvailable()
         && configMgr_.isActionEnabled(eventId, name, isActive);
+}
+
+void LinkageEngine::closeActiveActions(
+        const std::vector<ActionCloseRequest>& closures) {
+    for (std::vector<ActionCloseRequest>::const_iterator it = closures.begin();
+         it != closures.end(); ++it) {
+        configMgr_.setActionEnabled(it->eventId, it->actionName, true, false);
+    }
+
+    std::vector<std::shared_ptr<const ActionRegistration> > compensations;
+    {
+        QMutexLocker locker(&configMutex_);
+        for (std::vector<ActionCloseRequest>::const_iterator it = closures.begin();
+             it != closures.end(); ++it) {
+            if (!it->revoke) continue;
+            std::unordered_map<EventId,
+                std::unordered_set<std::string> >::iterator eventIt =
+                    reversibleExecutions_.find(it->eventId);
+            if (eventIt == reversibleExecutions_.end() ||
+                    eventIt->second.erase(it->actionName) == 0) {
+                continue;
+            }
+            if (eventIt->second.empty()) reversibleExecutions_.erase(eventIt);
+            std::unordered_map<std::string,
+                std::shared_ptr<const ActionRegistration> >::const_iterator found =
+                    actionTable_.find(it->actionName);
+            if (found != actionTable_.end() && found->second->compensation &&
+                    found->second->isAvailable()) {
+                compensations.push_back(found->second);
+            }
+        }
+    }
+
+    for (std::vector<std::shared_ptr<const ActionRegistration> >::const_iterator
+             it = compensations.begin(); it != compensations.end(); ++it) {
+        const std::shared_ptr<const ActionRegistration>& registration = *it;
+        if (registration->executionKind ==
+                ActionRegistration::ExecutionKind::ThreadPool) {
+            linkagePool_.start(new ActionTask(
+                registration->name, registration->compensation));
+        } else if (!registration->executionContext.isNull()) {
+            registration->dispatcher->dispatchCompensation();
+        }
+    }
 }
 
 void LinkageEngine::setFallback(FallbackCallback callback) {
@@ -355,8 +492,15 @@ void LinkageEngine::executeNames(const std::vector<std::string>& names,
         const std::shared_ptr<const ActionRegistration>& registration = *it;
         if (registration->executionKind ==
                 ActionRegistration::ExecutionKind::ThreadPool) {
+            std::function<void()> onSuccess;
+            if (isActive && registration->compensation) {
+                const std::string actionName = registration->name;
+                onSuccess = [this, eventId, actionName]() {
+                    recordSuccessfulExecution(eventId, actionName);
+                };
+            }
             linkagePool_.start(new ActionTask(
-                registration->name, registration->callback));
+                registration->name, registration->callback, onSuccess));
             continue;
         }
         if (registration->executionContext.isNull()) {
@@ -364,8 +508,16 @@ void LinkageEngine::executeNames(const std::vector<std::string>& names,
                      registration->name.c_str());
             continue;
         }
-        registration->dispatcher->dispatch();
+        registration->dispatcher->dispatch(QString::fromStdString(
+            isActive ? eventId : std::string()));
     }
+}
+
+void LinkageEngine::recordSuccessfulExecution(
+        const EventId& eventId, const std::string& actionName) {
+    if (eventId.empty()) return;
+    QMutexLocker locker(&configMutex_);
+    reversibleExecutions_[eventId].insert(actionName);
 }
 
 // ============================================================
@@ -385,10 +537,18 @@ std::vector<LinkageEngine::ActionInfo> LinkageEngine::actionInfosLocked(
             found != actionTable_.end() && found->second->isAvailable();
         const std::string& displayName =
             found != actionTable_.end() ? found->second->displayName : *it;
+        const bool compensable =
+            found != actionTable_.end() && found->second->compensation;
+        std::unordered_map<EventId,
+            std::unordered_set<std::string> >::const_iterator eventIt =
+                reversibleExecutions_.find(eventId);
+        const bool reversible = isActive && compensable &&
+            eventIt != reversibleExecutions_.end() &&
+            eventIt->second.find(*it) != eventIt->second.end();
         result.push_back(ActionInfo(
             *it, displayName,
             available && configMgr_.isActionEnabled(eventId, *it, isActive),
-            available));
+            available, compensable, reversible));
     }
     return result;
 }
@@ -419,6 +579,7 @@ void LinkageEngine::resetForTests() {
         fallback.swap(fallback_);
         eventConfig_.clear();
         levelDefaults_.clear();
+        reversibleExecutions_.clear();
     }
 }
 #endif

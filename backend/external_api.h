@@ -28,11 +28,15 @@ public:
         std::string name;
         std::string displayName;
         bool enabled;
+        bool available;
+        bool compensable;
+        bool reversible;
 
         ActionInfo();
         ActionInfo(const std::string& actionName,
                    const std::string& actionDisplayName,
-                   bool actionEnabled);
+                   bool actionEnabled, bool actionAvailable,
+                   bool actionCompensable, bool actionReversible);
         ~ActionInfo();
     };
 
@@ -42,6 +46,16 @@ public:
 
         EventActionGroups();
         ~EventActionGroups();
+    };
+
+    struct ActionCloseRequest {
+        EventId eventId;
+        std::string actionName;
+        bool revoke;
+
+        ActionCloseRequest(const EventId& closureEventId,
+                      const std::string& closureActionName,
+                      bool shouldRevert);
     };
 
     // 单例
@@ -82,7 +96,13 @@ public:
     bool registerAction(const std::string& name, const std::string& displayName,
                         std::function<void()> callback);
     bool registerAction(const std::string& name, const std::string& displayName,
+                        std::function<void()> callback,
+                        std::function<void()> compensation);
+    bool registerAction(const std::string& name, const std::string& displayName,
                         QObject* executionContext, std::function<void()> callback);
+    bool registerAction(const std::string& name, const std::string& displayName,
+                        QObject* executionContext, std::function<void()> callback,
+                        std::function<void()> compensation);
     bool isActionAvailable(const std::string& actionName) const;
     void configureEvent(const std::string& eventId,
                         const std::vector<std::string>& activeNames,
@@ -97,6 +117,7 @@ public:
     bool isEventActionEnabled(const EventId& eventId,
                               const std::string& actionName,
                               bool isActive = true) const;
+    void closeActiveActions(const std::vector<ActionCloseRequest>& closures);
 
     void addEvent(const Event& event);
     void clearEvent(const std::string& deviceName, int frameID, const std::string& alarmField);

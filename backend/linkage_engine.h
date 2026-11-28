@@ -40,12 +40,16 @@ public:
         std::string displayName;   // 中文显示名
         bool enabled;              // 当前阶段是否有效启用
         bool available;            // 动作注册当前是否可执行
+        bool compensable;
+        bool reversible;
 
         ActionInfo();
         ActionInfo(const std::string& actionName,
                    const std::string& actionDisplayName,
                    bool actionEnabled,
-                   bool actionAvailable);
+                   bool actionAvailable,
+                   bool actionCompensable,
+                   bool actionReversible);
         ~ActionInfo();
     };
 
@@ -56,6 +60,16 @@ public:
 
         EventActionGroups();
         ~EventActionGroups();
+    };
+
+    struct ActionCloseRequest {
+        EventId eventId;
+        std::string actionName;
+        bool revoke;
+
+        ActionCloseRequest(const EventId& closureEventId,
+                      const std::string& closureActionName,
+                      bool shouldRevert);
     };
 
     // 单例
@@ -74,11 +88,21 @@ public:
                         ActionCallback callback);
     bool registerAction(const std::string& name,
                         const std::string& displayName,
+                        ActionCallback callback,
+                        ActionCallback compensation);
+    bool registerAction(const std::string& name,
+                        const std::string& displayName,
                         QObject* executionContext,
                         ActionCallback callback);
+    bool registerAction(const std::string& name,
+                        const std::string& displayName,
+                        QObject* executionContext,
+                        ActionCallback callback,
+                        ActionCallback compensation);
     bool isActionAvailable(const std::string& name) const;
     bool isEventActionEnabled(const EventId& eventId, const std::string& name,
                               bool isActive) const;
+    void closeActiveActions(const std::vector<ActionCloseRequest>& closures);
 
     void setFallback(FallbackCallback callback);
     void configureEvent(const EventId& eventId,
@@ -109,10 +133,12 @@ private:
         std::string name;
         std::string displayName;
         std::shared_ptr<const ActionCallback> callback;
+        std::shared_ptr<const ActionCallback> compensation;
         ExecutionKind executionKind;
         QPointer<QObject> executionContext;
         std::shared_ptr<ActionDispatcher> dispatcher;
         QMetaObject::Connection connection;
+        QMetaObject::Connection compensationConnection;
 
         ActionRegistration();
         ~ActionRegistration();
@@ -138,6 +164,8 @@ private:
         bool isActive) const;
     void executeNames(const std::vector<std::string>& names,
                       const EventId& eventId, bool isActive);
+    void recordSuccessfulExecution(const EventId& eventId,
+                                   const std::string& actionName);
 
     // 不可变注册快照统一保存动作元数据、回调和执行方式。
     std::unordered_map<std::string,
@@ -152,6 +180,8 @@ private:
     // 配置互斥锁保护动作表、显示名、事件/等级配置和回退函数。
     // linkagePool_ 的生命周期与任务调度不由此锁保护。
     mutable QMutex configMutex_;
+    std::unordered_map<EventId, std::unordered_set<std::string> >
+        reversibleExecutions_;
     QThreadPool linkagePool_;
 
     static LinkageEngine* instance_;
